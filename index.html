@@ -260,9 +260,18 @@
   select, input, textarea { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); }
   select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  #bulan { appearance: none; -webkit-appearance: none; border-radius: 999px; padding: 7px 34px 7px 16px; font-weight: 700;
-           background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center / 14px;
-           border-color: var(--accent); color: #fff; }
+  #ddBulan { display: inline-flex; align-items: center; gap: 10px; border-radius: 999px; padding: 7px 14px 7px 16px; font-weight: 700;
+             background: var(--accent); border-color: var(--accent); color: #fff; min-width: 132px; justify-content: space-between; }
+  #ddBulan:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  #ddBulan svg { width: 14px; height: 14px; transition: transform .15s; }
+  #ddBulan[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--accent-soft); }
+  #ddBulan[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .dd-grid { width: 288px; }
+  .dd-grid .dd-isi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 2px; }
+  .dd-grid .dd-opsi { justify-content: center; padding: 10px 6px; font-weight: 600; font-size: 14px; }
+  .dd-grid .dd-opsi[aria-selected="true"] { background: var(--accent); color: #fff; }
+  .dd-grid .dd-opsi.sekarang:not([aria-selected="true"]) { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+  .dd-catatan { font-size: 12px; color: var(--muted); padding: 8px 10px 4px; border-top: 1px solid var(--line); margin-top: 6px; }
   #tahun { width: 92px; border-radius: 999px; padding: 7px 14px; font-weight: 700; }
   #btnAmbil { border-radius: 999px; }
 
@@ -438,7 +447,14 @@
   <div class="hasil" id="hasil"></div>
 
   <div class="filter-bar">
-    <select id="bulan" aria-label="Bulan"></select>
+    <div class="dd" id="wadahBulan">
+      <button type="button" id="ddBulan" aria-haspopup="listbox" aria-expanded="false" aria-label="Bulan laporan">
+        <span id="ddBulanNama"></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="dd-menu dd-grid hidden" id="ddBulanMenu" role="listbox" aria-label="Pilih bulan"></div>
+      <select id="bulan" hidden aria-label="Bulan"></select>
+    </div>
     <input id="tahun" type="number" min="2020" max="2100" aria-label="Tahun">
     <button id="btnAmbil">Ambil data</button>
     <div class="dd hidden" id="wadahPenyetuju">
@@ -991,26 +1007,76 @@ async function segarkanAwal() {
   renderDdPenyetuju();
 }
 
-// Dropdown "Disetujui oleh": tampilan custom, nilainya tetap di <select id="pilihPenyetuju">
+// Dropdown custom: tampilan sendiri, nilainya tetap di <select> tersembunyi (onchange lama tetap jalan)
+const SEMUA_DD = [];
+function pasangDropdown({ sel, tombol, menu, isiTombol, isiMenu, kolom = 1 }) {
+  const dd = {
+    render() { isiTombol(sel); menu.innerHTML = isiMenu(sel); },
+    buka(b) {
+      if (b) SEMUA_DD.forEach(d => d !== dd && d.buka(false));
+      if (b) dd.render();
+      menu.classList.toggle("hidden", !b);
+      tombol.setAttribute("aria-expanded", String(b));
+      if (b) (menu.querySelector('[aria-selected="true"]') || menu.querySelector(".dd-opsi"))?.focus();
+    },
+    terbuka: () => !menu.classList.contains("hidden"),
+    wadah: tombol.parentElement,
+  };
+  tombol.addEventListener("click", () => dd.buka(!dd.terbuka()));
+  menu.addEventListener("click", e => {
+    const opsi = e.target.closest(".dd-opsi");
+    if (!opsi) return;
+    dd.buka(false); tombol.focus();
+    if (sel.value === opsi.dataset.nilai) return;
+    sel.value = opsi.dataset.nilai;
+    sel.dispatchEvent(new Event("change"));
+  });
+  menu.addEventListener("keydown", e => {
+    const semua = [...menu.querySelectorAll(".dd-opsi")];
+    const i = semua.indexOf(document.activeElement);
+    const langkah = { ArrowDown: kolom, ArrowUp: -kolom, ArrowRight: kolom > 1 ? 1 : 0, ArrowLeft: kolom > 1 ? -1 : 0 }[e.key];
+    if (langkah) { e.preventDefault(); semua[(i + langkah + semua.length) % semua.length]?.focus(); }
+  });
+  sel.addEventListener("change", () => dd.render());
+  SEMUA_DD.push(dd);
+  return dd;
+}
+document.addEventListener("click", e => SEMUA_DD.forEach(d => { if (d.terbuka() && !d.wadah.contains(e.target)) d.buka(false); }));
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  SEMUA_DD.forEach(d => { if (d.terbuka()) { d.buka(false); d.wadah.querySelector("button").focus(); } });
+});
+
 const inisial = nama => (nama || "").split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).map(w => w[0]).join("").slice(0, 2).toUpperCase();
-function renderDdPenyetuju() {
-  const sel = $("pilihPenyetuju");
-  const daftar = [...sel.options];
-  const aktif = daftar.find(o => o.selected) || daftar[0];
-  $("ddPenyetujuNama").textContent = aktif ? aktif.text : "";
-  $("ddPenyetujuInisial").textContent = aktif ? inisial(aktif.text) : "";
-  $("ddPenyetujuMenu").innerHTML = `<div class="dd-judul">Kolom “Disetujui”</div>` + daftar.map(o => `
-    <button type="button" class="dd-opsi" role="option" data-kode="${esc(o.value)}" aria-selected="${o === aktif}">
+const CEK = `<svg class="cek" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7"/></svg>`;
+const ddPenyetuju = pasangDropdown({
+  sel: $("pilihPenyetuju"), tombol: $("ddPenyetuju"), menu: $("ddPenyetujuMenu"),
+  isiTombol(sel) {
+    const o = sel.selectedOptions[0] || sel.options[0];
+    $("ddPenyetujuNama").textContent = o ? o.text : "";
+    $("ddPenyetujuInisial").textContent = o ? inisial(o.text) : "";
+  },
+  isiMenu: sel => `<div class="dd-judul">Kolom “Disetujui”</div>` + [...sel.options].map(o => `
+    <button type="button" class="dd-opsi" role="option" data-nilai="${esc(o.value)}" aria-selected="${o.value === sel.value}">
       <span class="inisial">${esc(inisial(o.text))}</span>
-      <span class="dd-teks"><b>${esc(o.text)}</b><small>${esc(o.value)}</small></span>
-      <svg class="cek" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7"/></svg>
-    </button>`).join("");
-}
-function bukaDdPenyetuju(buka) {
-  $("ddPenyetujuMenu").classList.toggle("hidden", !buka);
-  $("ddPenyetuju").setAttribute("aria-expanded", String(buka));
-  if (buka) ($("ddPenyetujuMenu").querySelector('[aria-selected="true"]') || $("ddPenyetujuMenu").querySelector(".dd-opsi"))?.focus();
-}
+      <span class="dd-teks"><b>${esc(o.text)}</b><small>${esc(o.value)}</small></span>${CEK}
+    </button>`).join(""),
+});
+const renderDdPenyetuju = () => ddPenyetuju.render();
+
+const BULAN_PENDEK = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const ddBulan = pasangDropdown({
+  sel: $("bulan"), tombol: $("ddBulan"), menu: $("ddBulanMenu"), kolom: 3,
+  isiTombol: sel => { $("ddBulanNama").textContent = BULAN[+sel.value] || ""; },
+  isiMenu(sel) {
+    const th = +$("tahun").value, [ys, ms] = awal ? awal.periode.split("-").map(Number) : [0, 0];
+    const b = +sel.value, sebelum = (b + 11) % 12;
+    return `<div class="dd-judul">Bulan laporan ${th || ""}</div><div class="dd-isi">` + BULAN_PENDEK.map((n, i) => `
+      <button type="button" class="dd-opsi${th === ys && i + 1 === ms ? " sekarang" : ""}" role="option" data-nilai="${i}"
+        aria-selected="${i === b}" title="${BULAN[i]}">${n}</button>`).join("") +
+      `</div><div class="dd-catatan">Periode ${BULAN[b] ? `26 ${BULAN_PENDEK[sebelum]} – 25 ${BULAN_PENDEK[b]}` : ""} · cutoff tanggal 25</div>`;
+  },
+});
 const pilihanPenyetuju = {};  // pilihan "Disetujui oleh" yang belum tersimpan, per SDO
 
 async function muatMaster() {
@@ -1200,27 +1266,7 @@ $("sdoBelum").addEventListener("click", async e => {
   await segarkanAwal(); await muatSdo(); toast(`${kode} berhasil didaftarkan. Lengkapi nama dan tanda tangan.`);
 });
 $("pilihSdo").onchange = () => gantiSdo($("pilihSdo").value);
-$("pilihPenyetuju").onchange = () => { pilihanPenyetuju[sdo] = $("pilihPenyetuju").value; renderDdPenyetuju(); };
-$("ddPenyetuju").onclick = () => bukaDdPenyetuju($("ddPenyetujuMenu").classList.contains("hidden"));
-$("ddPenyetujuMenu").addEventListener("click", e => {
-  const opsi = e.target.closest(".dd-opsi");
-  if (!opsi) return;
-  $("pilihPenyetuju").value = opsi.dataset.kode;
-  $("pilihPenyetuju").dispatchEvent(new Event("change"));
-  bukaDdPenyetuju(false); $("ddPenyetuju").focus();
-});
-$("ddPenyetujuMenu").addEventListener("keydown", e => {
-  const semua = [...$("ddPenyetujuMenu").querySelectorAll(".dd-opsi")];
-  const i = semua.indexOf(document.activeElement);
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    e.preventDefault();
-    semua[(i + (e.key === "ArrowDown" ? 1 : -1) + semua.length) % semua.length]?.focus();
-  }
-});
-document.addEventListener("click", e => { if (!e.target.closest("#wadahPenyetuju")) bukaDdPenyetuju(false); });
-document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !$("ddPenyetujuMenu").classList.contains("hidden")) { bukaDdPenyetuju(false); $("ddPenyetuju").focus(); }
-});
+$("pilihPenyetuju").onchange = () => { pilihanPenyetuju[sdo] = $("pilihPenyetuju").value; };
 $("tbPenyetuju").addEventListener("click", async e => {
   const tr = e.target.closest("tr[data-kode]");
   if (!tr) return;
@@ -1360,6 +1406,7 @@ $("btnFinder").onclick = () => api("/api/buka", {periode: periode(), sdo, finder
   $("bulan").innerHTML = BULAN.map((b, i) => `<option value="${i}">${b}</option>`).join("");
   const [y, m] = awal.periode.split("-");
   $("tahun").value = y; $("bulan").value = +m - 1;
+  ddBulan.render();
   ambil(false);
 })();
 </script>
