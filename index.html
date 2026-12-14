@@ -221,9 +221,31 @@
   .hasil.err { color: var(--danger); }
   .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .filter-bar .spasi { flex: 1; }
-  .pilih-penyetuju { display: inline-flex; align-items: center; gap: 8px; margin-left: 6px; }
-  .pilih-penyetuju span { color: var(--muted); font-size: 13px; white-space: nowrap; }
-  .pilih-penyetuju select { min-width: 200px; }
+  /* dropdown "Disetujui oleh" */
+  .dd { position: relative; }
+  .dd-tombol { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 4px 12px 4px 4px; max-width: 320px; }
+  .dd-tombol .inisial { width: 26px; height: 26px; font-size: 11px; }
+  .dd-tombol .dd-teks { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; min-width: 0; }
+  .dd-tombol small { font-size: 10.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .dd-tombol b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px; }
+  .dd-tombol svg { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform .15s; }
+  .dd-tombol[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .dd-tombol[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .dd-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 100%; width: max-content; max-width: 340px;
+             background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 6px;
+             box-shadow: 0 12px 32px rgba(16, 24, 40, .14); }
+  .dd-judul { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 6px 10px 4px; }
+  .dd-opsi { display: flex; align-items: center; gap: 10px; width: 100%; border: none; background: none; border-radius: 10px;
+             padding: 8px 10px; text-align: left; cursor: pointer; }
+  .dd-opsi:hover, .dd-opsi:focus-visible { background: var(--accent-soft); outline: none; }
+  .dd-opsi .dd-teks { flex: 1; min-width: 0; }
+  .dd-opsi b { display: block; font-size: 14px; font-weight: 600; }
+  .dd-opsi small { color: var(--muted); font-size: 12px; }
+  .dd-opsi .cek { width: 16px; height: 16px; color: var(--accent); visibility: hidden; flex: none; }
+  .dd-opsi[aria-selected="true"] b { color: var(--accent); }
+  .dd-opsi[aria-selected="true"] .cek { visibility: visible; }
+  .inisial { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+             display: grid; place-items: center; font-weight: 800; font-size: 12px; flex: none; }
   .simpan-lokal { display: flex; align-items: center; gap: 8px; margin-top: -8px; }
   .simpan-lokal input { flex: 1; max-width: 560px; }
 
@@ -419,7 +441,15 @@
     <select id="bulan" aria-label="Bulan"></select>
     <input id="tahun" type="number" min="2020" max="2100" aria-label="Tahun">
     <button id="btnAmbil">Ambil data</button>
-    <label class="pilih-penyetuju hidden" id="wadahPenyetuju"><span>Disetujui oleh</span><select id="pilihPenyetuju"></select></label>
+    <div class="dd hidden" id="wadahPenyetuju">
+      <button type="button" class="dd-tombol" id="ddPenyetuju" aria-haspopup="listbox" aria-expanded="false" title="Penyetuju di kolom “Disetujui”">
+        <span class="inisial" id="ddPenyetujuInisial"></span>
+        <span class="dd-teks"><small>Disetujui oleh</small><b id="ddPenyetujuNama"></b></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="dd-menu hidden" id="ddPenyetujuMenu" role="listbox" aria-label="Pilih penyetuju"></div>
+      <select id="pilihPenyetuju" hidden></select>
+    </div>
     <span class="spasi"></span>
     <span class="muted kecil" id="diunduh"></span>
     <button id="btnMuatUlang" title="Unduh ulang spreadsheet kehadiran dari Google Sheets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5"/></svg>Muat ulang</button>
@@ -958,6 +988,28 @@ async function segarkanAwal() {
   $("pilihPenyetuju").innerHTML = daftarP.map(x =>
     `<option value="${esc(x.kode)}" ${x.kode === pilihP ? "selected" : ""}>${esc(x.nama)}</option>`).join("");
   $("wadahPenyetuju").classList.toggle("hidden", !daftarP.length);
+  renderDdPenyetuju();
+}
+
+// Dropdown "Disetujui oleh": tampilan custom, nilainya tetap di <select id="pilihPenyetuju">
+const inisial = nama => (nama || "").split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+function renderDdPenyetuju() {
+  const sel = $("pilihPenyetuju");
+  const daftar = [...sel.options];
+  const aktif = daftar.find(o => o.selected) || daftar[0];
+  $("ddPenyetujuNama").textContent = aktif ? aktif.text : "";
+  $("ddPenyetujuInisial").textContent = aktif ? inisial(aktif.text) : "";
+  $("ddPenyetujuMenu").innerHTML = `<div class="dd-judul">Kolom “Disetujui”</div>` + daftar.map(o => `
+    <button type="button" class="dd-opsi" role="option" data-kode="${esc(o.value)}" aria-selected="${o === aktif}">
+      <span class="inisial">${esc(inisial(o.text))}</span>
+      <span class="dd-teks"><b>${esc(o.text)}</b><small>${esc(o.value)}</small></span>
+      <svg class="cek" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7"/></svg>
+    </button>`).join("");
+}
+function bukaDdPenyetuju(buka) {
+  $("ddPenyetujuMenu").classList.toggle("hidden", !buka);
+  $("ddPenyetuju").setAttribute("aria-expanded", String(buka));
+  if (buka) ($("ddPenyetujuMenu").querySelector('[aria-selected="true"]') || $("ddPenyetujuMenu").querySelector(".dd-opsi"))?.focus();
 }
 const pilihanPenyetuju = {};  // pilihan "Disetujui oleh" yang belum tersimpan, per SDO
 
@@ -1148,7 +1200,27 @@ $("sdoBelum").addEventListener("click", async e => {
   await segarkanAwal(); await muatSdo(); toast(`${kode} berhasil didaftarkan. Lengkapi nama dan tanda tangan.`);
 });
 $("pilihSdo").onchange = () => gantiSdo($("pilihSdo").value);
-$("pilihPenyetuju").onchange = () => { pilihanPenyetuju[sdo] = $("pilihPenyetuju").value; };
+$("pilihPenyetuju").onchange = () => { pilihanPenyetuju[sdo] = $("pilihPenyetuju").value; renderDdPenyetuju(); };
+$("ddPenyetuju").onclick = () => bukaDdPenyetuju($("ddPenyetujuMenu").classList.contains("hidden"));
+$("ddPenyetujuMenu").addEventListener("click", e => {
+  const opsi = e.target.closest(".dd-opsi");
+  if (!opsi) return;
+  $("pilihPenyetuju").value = opsi.dataset.kode;
+  $("pilihPenyetuju").dispatchEvent(new Event("change"));
+  bukaDdPenyetuju(false); $("ddPenyetuju").focus();
+});
+$("ddPenyetujuMenu").addEventListener("keydown", e => {
+  const semua = [...$("ddPenyetujuMenu").querySelectorAll(".dd-opsi")];
+  const i = semua.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    semua[(i + (e.key === "ArrowDown" ? 1 : -1) + semua.length) % semua.length]?.focus();
+  }
+});
+document.addEventListener("click", e => { if (!e.target.closest("#wadahPenyetuju")) bukaDdPenyetuju(false); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("ddPenyetujuMenu").classList.contains("hidden")) { bukaDdPenyetuju(false); $("ddPenyetuju").focus(); }
+});
 $("tbPenyetuju").addEventListener("click", async e => {
   const tr = e.target.closest("tr[data-kode]");
   if (!tr) return;
