@@ -29,6 +29,7 @@ def _cfg(a: dict) -> dict:
     cfg["koreksi"] = sdo.get("koreksi", {})
     cfg["ttd"] = a.get("ttd_path")
     cfg["template"] = a.get("template_path") or cfg["template"]
+    cfg["penyetuju"] = a.get("penyetuju")  # {nama, ttd (path png), template (bool)} atau None
     return cfg
 
 

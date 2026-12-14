@@ -101,7 +101,8 @@ const adaAdmin = async env =>
 
 function barisSdo(r) {
   return { nama: r.nama, admin: !!r.admin, akun: !!r.pw_hash, ttd: !!r.ada_ttd,
-           mandays_copart: JSON.parse(r.mandays_copart || "[]"), koreksi: JSON.parse(r.koreksi || "{}") };
+           mandays_copart: JSON.parse(r.mandays_copart || "[]"), koreksi: JSON.parse(r.koreksi || "{}"),
+           penyetuju: r.penyetuju || null };
 }
 
 async function bacaBody(request) {
@@ -252,6 +253,7 @@ async function tangani(request, env) {
       if ("nama" in d) { set.push("nama = ?"); nilai.push(String(d.nama || "").trim()); }
       if ("mandays_copart" in d) { set.push("mandays_copart = ?"); nilai.push(JSON.stringify(d.mandays_copart || [])); }
       if ("koreksi" in d) { set.push("koreksi = ?"); nilai.push(JSON.stringify(d.koreksi || {})); }
+      if ("penyetuju" in d) { set.push("penyetuju = ?"); nilai.push(d.penyetuju ? kodeValid(d.penyetuju) : null); }
       if (set.length) {
         await env.DB.prepare(`UPDATE sdo SET ${set.join(", ")}, diubah = datetime('now') WHERE kode = ?`).bind(...nilai, kode).run();
       }
@@ -284,6 +286,48 @@ async function tangani(request, env) {
     }
     if (metode === "DELETE") {
       await env.DB.prepare("DELETE FROM ttd WHERE kode = ?").bind(kode).run();
+      return json({ ok: true });
+    }
+  }
+
+  // --- penyetuju (kolom "Disetujui"): baca semua SDO, kelola admin
+  if (p === "/penyetuju" && metode === "GET") {
+    const rows = (await env.DB.prepare(
+      "SELECT kode, nama, dari_template, png IS NOT NULL AS ada_ttd FROM penyetuju ORDER BY dari_template DESC, nama").all()).results;
+    return json(rows.map(r => ({ kode: r.kode, nama: r.nama, dari_template: !!r.dari_template, ttd: !!r.ada_ttd })));
+  }
+  if (p === "/penyetuju" && metode === "POST") {
+    wajibAdmin(u);
+    const d = await bacaBody(request);
+    const kode = kodeValid(d.kode);
+    const nama = String(d.nama || "").trim();
+    if (!nama) throw new Galat(400, "Nama penyetuju wajib diisi.");
+    await env.DB.prepare(`INSERT INTO penyetuju (kode, nama) VALUES (?, ?)
+                          ON CONFLICT (kode) DO UPDATE SET nama = excluded.nama, diubah = datetime('now')`).bind(kode, nama).run();
+    return json({ ok: true });
+  }
+  m = p.match(/^\/penyetuju\/([A-Z0-9]{2,8})(\/ttd)?$/);
+  if (m) {
+    const kode = m[1];
+    if (m[2] && metode === "GET") {
+      const r = await env.DB.prepare("SELECT png FROM penyetuju WHERE kode = ?").bind(kode).first();
+      if (!r || !r.png) return json({ error: "Belum ada tanda tangan." }, 404);
+      return new Response(new Uint8Array(r.png), { headers: { "Content-Type": "image/png", "Cache-Control": "no-store" } });
+    }
+    wajibAdmin(u);
+    if (m[2] && metode === "PUT") {
+      const isi = await bacaBiner(request);
+      const r = await env.DB.prepare("UPDATE penyetuju SET png = ?, dari_template = 0, diubah = datetime('now') WHERE kode = ?").bind(isi, kode).run();
+      if (!r.meta.changes) throw new Galat(404, `Penyetuju ${kode} belum terdaftar.`);
+      return json({ ok: true });
+    }
+    if (m[2] && metode === "DELETE") {
+      await env.DB.prepare("UPDATE penyetuju SET png = NULL, diubah = datetime('now') WHERE kode = ?").bind(kode).run();
+      return json({ ok: true });
+    }
+    if (!m[2] && metode === "DELETE") {
+      await env.DB.batch([env.DB.prepare("DELETE FROM penyetuju WHERE kode = ?").bind(kode),
+                          env.DB.prepare("UPDATE sdo SET penyetuju = NULL WHERE penyetuju = ?").bind(kode)]);
       return json({ ok: true });
     }
   }

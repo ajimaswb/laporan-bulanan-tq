@@ -8,7 +8,8 @@ const FIELD_MASTER = ["nama", "kata_kunci", "lokasi", "standar", "kategori", "ke
 
 let CFG = null;
 let tampilStatus = () => {};
-const S = { profil: null, master: null, sdo: null, kehadiran: false, ttd: {}, ttdUrl: {}, template: undefined, unduh: null };
+const S = { profil: null, master: null, sdo: null, kehadiran: false, ttd: {}, ttdUrl: {}, template: undefined, unduh: null,
+            penyetuju: null, pttd: {}, pttdUrl: {} };
 
 export function aturStatus(fn) { tampilStatus = fn; }
 
@@ -24,7 +25,7 @@ function gagal(status, pesan) {
 }
 
 function lupakanSesi() {
-  Object.assign(S, { profil: null, master: null, sdo: null, ttd: {}, template: undefined });
+  Object.assign(S, { profil: null, master: null, sdo: null, ttd: {}, template: undefined, penyetuju: null, pttd: {} });
 }
 
 // Panggil server Worker. Sesi login disimpan di cookie HttpOnly oleh server.
@@ -146,6 +147,68 @@ function lupakanTtd(kode) {
   delete S.ttd[kode];
   if (S.ttdUrl[kode]) URL.revokeObjectURL(S.ttdUrl[kode]);
   delete S.ttdUrl[kode];
+}
+
+// ---------------------------------------------------------------- penyetuju (kolom "Disetujui")
+async function daftarPenyetuju(segarkan = false) {
+  if (!S.penyetuju || segarkan) S.penyetuju = await srv("/penyetuju");
+  return S.penyetuju;
+}
+
+async function pttdBytes(kode) {
+  if (!(kode in S.pttd)) {
+    const info = (S.penyetuju || []).find(x => x.kode === kode);
+    S.pttd[kode] = null;
+    if (!info || info.ttd) {
+      try { S.pttd[kode] = await srv(`/penyetuju/${q(kode)}/ttd`, { mentah: true }); }
+      catch (e) { if (e.status !== 404) throw e; }
+    }
+  }
+  return S.pttd[kode];
+}
+
+function pttdUrl(kode) {
+  const b = S.pttd[kode];
+  if (!b) return null;
+  if (!S.pttdUrl[kode]) S.pttdUrl[kode] = URL.createObjectURL(new Blob([b], { type: "image/png" }));
+  return S.pttdUrl[kode];
+}
+
+function lupakanPttd(kode) {
+  delete S.pttd[kode];
+  if (S.pttdUrl[kode]) URL.revokeObjectURL(S.pttdUrl[kode]);
+  delete S.pttdUrl[kode];
+}
+
+// Penyetuju yang dipakai SDO: pilihan di layar → pilihan terakhir SDO → yang pertama di daftar
+async function kodePenyetuju(kodeSdo, diminta) {
+  const daftar = await daftarPenyetuju();
+  const ada = k => k && daftar.some(x => x.kode === k);
+  if (ada(diminta)) return diminta;
+  const terakhir = ((S.sdo || {})[kodeSdo] || {}).penyetuju;
+  if (ada(terakhir)) return terakhir;
+  return daftar.length ? daftar[0].kode : null;
+}
+
+async function argPenyetuju(kode) {
+  if (!kode) return null;
+  const x = (await daftarPenyetuju()).find(v => v.kode === kode);
+  if (!x) return null;
+  if (x.dari_template) return { nama: x.nama, template: true };
+  const png = x.ttd ? await pttdBytes(kode) : null;
+  let path = null;
+  if (png) {
+    const { py } = await python();
+    path = `/tmp/penyetuju_${kode}.png`;
+    py.FS.writeFile(path, png);
+  }
+  return { nama: x.nama, ttd: path, template: false };
+}
+
+async function daftarPenyetujuGui() {
+  const daftar = await daftarPenyetuju(true);
+  await Promise.all(daftar.filter(x => x.ttd).map(x => pttdBytes(x.kode)));
+  return daftar.map(x => ({ ...x, ttd_url: x.ttd ? pttdUrl(x.kode) : null }));
 }
 
 async function infoTemplate() {
@@ -281,6 +344,8 @@ export async function api(path, body = {}) {
       folder_output: "",
       copart: Object.keys(m.copart).sort(),
       lokasi,
+      penyetuju: (await daftarPenyetuju()).map(x => ({ kode: x.kode, nama: x.nama })),
+      penyetuju_pilih: await kodePenyetuju(kode),
     };
   }
 
@@ -296,12 +361,18 @@ export async function api(path, body = {}) {
     const kode = await kodeAktif(data.sdo);
     const buat = p === "/api/buat";
     const extra = { periode: data.periode, form: data, tulis: buat };
-    if (buat) extra.template_path = await siapkanTemplate();
+    let pk = null;
+    if (buat) {
+      extra.template_path = await siapkanTemplate();
+      pk = await kodePenyetuju(kode, data.penyetuju);
+      extra.penyetuju = await argPenyetuju(pk);
+    }
     const r = JSON.parse(await panggil("pratinjau", JSON.stringify(await argsPy(kode, extra))));
     const hasil = await denganTemplate(r.hasil);
     if (buat) {
-      await srv(`/sdo/${q(kode)}`, { method: "PATCH", body: r.sdo_baru });
-      Object.assign(S.sdo[kode], r.sdo_baru);
+      const baru = { ...r.sdo_baru, penyetuju: pk };
+      await srv(`/sdo/${q(kode)}`, { method: "PATCH", body: baru });
+      Object.assign(S.sdo[kode], baru);
       const { py } = await python();
       const isi = py.FS.readFile(hasil.path);
       if (S.unduh) URL.revokeObjectURL(S.unduh);
@@ -409,6 +480,42 @@ export async function api(path, body = {}) {
     const semua = await daftarSdo(true);
     await Promise.all(Object.keys(semua).map(ttdBytes));
     return { sdo: daftarUntukGui(semua) };
+  }
+
+  // --- penyetuju (kolom "Disetujui"), dikelola admin
+  if (p === "/api/penyetuju") {
+    wajibAdmin();
+    return { penyetuju: await daftarPenyetujuGui() };
+  }
+  if (p === "/api/penyetuju/simpan") {
+    wajibAdmin();
+    const kode = String(data.kode || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{2,8}$/.test(kode)) throw gagal(400, "Kode penyetuju harus 2–8 huruf atau angka, contoh: JNT.");
+    if (!String(data.nama || "").trim()) throw gagal(400, "Nama penyetuju wajib diisi.");
+    await srv("/penyetuju", { method: "POST", body: { kode, nama: String(data.nama).trim() } });
+    return { penyetuju: await daftarPenyetujuGui() };
+  }
+  if (p === "/api/penyetuju/ttd") {
+    wajibAdmin();
+    const kode = String(data.kode || "");
+    if (data.data) {
+      const { py } = await python();
+      py.FS.writeFile("/tmp/ttd_masuk", bytesDariDataUrl(data.data));
+      await panggil("olah_ttd", "/tmp/ttd_masuk", "/tmp/ttd_keluar.png");
+      await srv(`/penyetuju/${q(kode)}/ttd`, { method: "PUT", body: py.FS.readFile("/tmp/ttd_keluar.png") });
+    } else {
+      await srv(`/penyetuju/${q(kode)}/ttd`, { method: "DELETE", body: {} });
+    }
+    lupakanPttd(kode);
+    return { penyetuju: await daftarPenyetujuGui() };
+  }
+  if (p === "/api/penyetuju/hapus") {
+    wajibAdmin();
+    const kode = String(data.kode || "");
+    await srv(`/penyetuju/${q(kode)}`, { method: "DELETE", body: {} });
+    lupakanPttd(kode);
+    for (const v of Object.values(S.sdo || {})) if (v.penyetuju === kode) v.penyetuju = null;
+    return { penyetuju: await daftarPenyetujuGui() };
   }
 
   if (p === "/api/template/simpan") {

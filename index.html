@@ -221,6 +221,9 @@
   .hasil.err { color: var(--danger); }
   .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .filter-bar .spasi { flex: 1; }
+  .pilih-penyetuju { display: inline-flex; align-items: center; gap: 8px; margin-left: 6px; }
+  .pilih-penyetuju span { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .pilih-penyetuju select { min-width: 200px; }
   .simpan-lokal { display: flex; align-items: center; gap: 8px; margin-top: -8px; }
   .simpan-lokal input { flex: 1; max-width: 560px; }
 
@@ -416,6 +419,7 @@
     <select id="bulan" aria-label="Bulan"></select>
     <input id="tahun" type="number" min="2020" max="2100" aria-label="Tahun">
     <button id="btnAmbil">Ambil data</button>
+    <label class="pilih-penyetuju hidden" id="wadahPenyetuju"><span>Disetujui oleh</span><select id="pilihPenyetuju"></select></label>
     <span class="spasi"></span>
     <span class="muted kecil" id="diunduh"></span>
     <button id="btnMuatUlang" title="Unduh ulang spreadsheet kehadiran dari Google Sheets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5"/></svg>Muat ulang</button>
@@ -531,6 +535,22 @@
       <input id="sdoBaruNama" placeholder="Nama lengkap" style="width:260px">
       <button id="btnSdoBaru" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Tambah SDO</button>
       <span class="muted kecil" id="sdoStatus"></span>
+    </div>
+  </section>
+  <section class="khusus-admin hidden" id="secPenyetuju">
+    <h2>Penyetuju (kolom “Disetujui”)</h2>
+    <p class="muted kecil" style="margin:-6px 0 10px">Daftar orang yang bisa dipilih SDO di kolom “Disetujui”. Nama dan tanda tangannya
+      otomatis masuk ke laporan. Tanpa tanda tangan, kolomnya dikosongkan untuk tanda tangan basah.</p>
+    <div class="tbl-wrap">
+      <table class="sdo">
+        <thead><tr><th>Kode</th><th>Nama lengkap</th><th>Tanda tangan</th><th></th><th></th></tr></thead>
+        <tbody id="tbPenyetuju"></tbody>
+      </table>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <input id="pBaruKode" placeholder="Kode, contoh: RHM" style="width:140px">
+      <input id="pBaruNama" placeholder="Nama lengkap" style="width:260px">
+      <button id="btnPenyetujuBaru" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Tambah penyetuju</button>
     </div>
   </section>
   <section class="khusus-admin hidden" id="secTemplate">
@@ -821,6 +841,7 @@ function form() {
   return {
     periode: periode(),
     sdo,
+    penyetuju: $("pilihPenyetuju").value || null,
     folder_output: $("folder").value.trim(),
     baris: [...$("tbody").querySelectorAll("tr[data-tgl]")].map(tr => ({
       tanggal: tr.dataset.tgl,
@@ -932,7 +953,13 @@ async function segarkanAwal() {
   $("pilihSdo").innerHTML = awal.sdo.map(x =>
     `<option value="${esc(x.kode)}" ${x.kode === sdo ? "selected" : ""}>${esc(x.kode)}${x.nama ? " – " + esc(x.nama) : ""}</option>`).join("");
   $("dlCopart").innerHTML = ["-", ...awal.copart].map(c => `<option value="${c}">`).join("");
+  const daftarP = awal.penyetuju || [];
+  const pilihP = daftarP.some(x => x.kode === pilihanPenyetuju[sdo]) ? pilihanPenyetuju[sdo] : awal.penyetuju_pilih;
+  $("pilihPenyetuju").innerHTML = daftarP.map(x =>
+    `<option value="${esc(x.kode)}" ${x.kode === pilihP ? "selected" : ""}>${esc(x.nama)}</option>`).join("");
+  $("wadahPenyetuju").classList.toggle("hidden", !daftarP.length);
 }
+const pilihanPenyetuju = {};  // pilihan "Disetujui oleh" yang belum tersimpan, per SDO
 
 async function muatMaster() {
   try {
@@ -1023,6 +1050,8 @@ async function muatSdo() {
       </tr>`).join("");
     document.querySelectorAll(".kolom-akun").forEach(el => el.classList.toggle("hidden", !r.online));
     $("secTemplate").classList.toggle("hidden", !r.template);
+    $("secPenyetuju").classList.toggle("hidden", !(r.online && r.admin));
+    if (r.online && r.admin) renderPenyetuju((await api("/api/penyetuju", {})).penyetuju);
     if (r.template) {
       $("templateStatus").innerHTML = r.template.diubah
         ? `Sudah di-upload pada ${new Date(r.template.diubah).toLocaleString("id-ID")}`
@@ -1034,19 +1063,34 @@ async function muatSdo() {
   } catch (e) { toast(e.message, "galat", "Gagal"); }
 }
 
+function renderPenyetuju(daftar) {
+  $("tbPenyetuju").innerHTML = daftar.length ? daftar.map(x => `
+    <tr data-kode="${esc(x.kode)}">
+      <td><b>${esc(x.kode)}</b></td>
+      <td><input name="nama" value="${esc(x.nama)}" style="width:100%"></td>
+      <td><div class="ttd-box">${x.dari_template ? "<span>dari template</span>"
+        : x.ttd_url ? `<img src="${x.ttd_url}" alt="Tanda tangan ${esc(x.nama)}">` : "<span>tanda tangan basah</span>"}</div></td>
+      <td style="white-space:nowrap">
+        <button class="aksiUploadP">Upload tanda tangan</button>
+        ${x.ttd && !x.dari_template ? '<button class="aksiHapusTtdP">Hapus tanda tangan</button>' : ""}
+      </td>
+      <td style="white-space:nowrap"><button class="hapus aksiHapusP" style="color:var(--danger)">Hapus</button></td>
+    </tr>`).join("") : `<tr><td colspan="5" class="muted">Belum ada penyetuju. Kolom “Disetujui” akan mengikuti template.</td></tr>`;
+}
+
 async function gantiSdo(kode) {
   sdo = kode;
   await segarkanAwal();
   await ambil(false);
 }
 
-let ttdUntuk = null;
+let ttdUntuk = null, ttdPenyetuju = false;
 $("tbSdo").addEventListener("click", async e => {
   const tr = e.target.closest("tr");
   if (!tr) return;
   const kode = tr.dataset.kode;
   try {
-    if (e.target.classList.contains("aksiUpload")) { ttdUntuk = kode; $("fileTtd").value = ""; $("fileTtd").click(); return; }
+    if (e.target.classList.contains("aksiUpload")) { ttdUntuk = kode; ttdPenyetuju = false; $("fileTtd").value = ""; $("fileTtd").click(); return; }
     if (e.target.classList.contains("aksiHapusTtd")) await api("/api/sdo/ttd", {kode, data: null});
     else if (e.target.classList.contains("aksiPakai")) { await gantiSdo(kode); }
     else if (e.target.classList.contains("aksiAkun")) {
@@ -1078,6 +1122,11 @@ $("fileTtd").addEventListener("change", () => {
   const rd = new FileReader();
   rd.onload = async () => {
     try {
+      if (ttdPenyetuju) {
+        renderPenyetuju((await api("/api/penyetuju/ttd", {kode: ttdUntuk, data: rd.result})).penyetuju);
+        toast("Tanda tangan penyetuju tersimpan.");
+        return;
+      }
       await api("/api/sdo/ttd", {kode: ttdUntuk, data: rd.result});
       await segarkanAwal(); await muatSdo(); toast(`Tanda tangan ${ttdUntuk} tersimpan.`);
       if (ttdUntuk === sdo) jadwalPratinjau();
@@ -1099,6 +1148,39 @@ $("sdoBelum").addEventListener("click", async e => {
   await segarkanAwal(); await muatSdo(); toast(`${kode} berhasil didaftarkan. Lengkapi nama dan tanda tangan.`);
 });
 $("pilihSdo").onchange = () => gantiSdo($("pilihSdo").value);
+$("pilihPenyetuju").onchange = () => { pilihanPenyetuju[sdo] = $("pilihPenyetuju").value; };
+$("tbPenyetuju").addEventListener("click", async e => {
+  const tr = e.target.closest("tr[data-kode]");
+  if (!tr) return;
+  const kode = tr.dataset.kode, nama = tr.querySelector("[name=nama]").value;
+  try {
+    let r;
+    if (e.target.closest(".aksiUploadP")) { ttdUntuk = kode; ttdPenyetuju = true; $("fileTtd").value = ""; $("fileTtd").click(); return; }
+    if (e.target.closest(".aksiHapusTtdP")) {
+      if (!(await konfirmasi(`Hapus tanda tangan ${nama}?`, "Kolom “Disetujui” akan dikosongkan untuk tanda tangan basah.", "Hapus", true))) return;
+      r = await api("/api/penyetuju/ttd", {kode, data: null});
+    } else if (e.target.closest(".aksiHapusP")) {
+      if (!(await konfirmasi(`Hapus penyetuju ${nama}?`, "SDO yang memilih orang ini akan kembali ke penyetuju pertama di daftar.", "Hapus", true))) return;
+      r = await api("/api/penyetuju/hapus", {kode});
+    } else return;
+    renderPenyetuju(r.penyetuju); await segarkanAwal(); toast("Perubahan tersimpan.");
+  } catch (err) { toast(err.message, "galat", "Gagal"); }
+});
+$("tbPenyetuju").addEventListener("change", async e => {
+  if (e.target.name !== "nama") return;
+  const kode = e.target.closest("tr").dataset.kode;
+  try {
+    renderPenyetuju((await api("/api/penyetuju/simpan", {kode, nama: e.target.value})).penyetuju);
+    await segarkanAwal(); toast("Nama penyetuju tersimpan.");
+  } catch (err) { toast(err.message, "galat", "Gagal"); }
+});
+$("btnPenyetujuBaru").onclick = async () => {
+  try {
+    renderPenyetuju((await api("/api/penyetuju/simpan", {kode: $("pBaruKode").value, nama: $("pBaruNama").value})).penyetuju);
+    $("pBaruKode").value = ""; $("pBaruNama").value = "";
+    await segarkanAwal(); toast("Penyetuju berhasil ditambahkan. Upload tanda tangannya jika ada.");
+  } catch (err) { toast(err.message, "galat", "Gagal"); }
+};
 $("btnTemplate").onclick = () => { $("fileTemplate").value = ""; $("fileTemplate").click(); };
 $("fileTemplate").addEventListener("change", () => {
   const f = $("fileTemplate").files[0];

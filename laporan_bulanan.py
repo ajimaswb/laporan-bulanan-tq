@@ -41,6 +41,7 @@ MAKS_BARIS = 23         # jumlah baris data di template (8..30)
 KOLOM = {"no": "A", "hari": "C", "tanggal": "F", "copart": "K", "kegiatan": "O", "ket": "AD"}
 BLOK_MANDAYS = [11, 37, 63, 89]  # baris "Nama Copart n" di sheet Laporan Mandays
 SEL_DIBUAT = "A31"      # "Dibuat,\n\n\n<nama SDO>" di sheet Laporan Bulanan
+SEL_DISETUJUI = "L31"   # "Disetujui,\n\n\n<nama penyetuju>" di sheet Laporan Bulanan
 TTD_MAKS = (1_300_000, 760_000)  # ukuran maks tanda tangan pembuat (EMU)
 
 KUNING = PatternFill("solid", fgColor="FFFF00")
@@ -282,34 +283,49 @@ def hapus_baris(ws, idx: int, jumlah: int):
             xfrm.off.y = max(0, xfrm.off.y - emu_dihapus)
 
 
-def pasang_ttd(ws, path):
-    """Ganti tanda tangan pembuat (gambar kiri-bawah) dengan milik SDO; kosongkan jika tidak ada."""
-    lama = [im for im in ws._images
-            if isinstance(im.anchor, TwoCellAnchor) and im.anchor._from.col <= 8 and im.anchor._from.row >= 20]
+def _ganti_gambar(ws, cocok, path, maks=None, geser=0):
+    """Hapus gambar yang cocok; jika ada `path`, pasang tanda tangan baru di posisi yang sama."""
+    lama = [im for im in ws._images if cocok(im.anchor)]
     for im in lama:
         ws._images.remove(im)
     if not lama or not path or not Path(path).exists():
         return
-    asal = lama[0].anchor._from
+    a0 = lama[0].anchor
+    asal = a0._from
+    if maks is None:  # muat di kotak gambar lama
+        maks = (a0.ext.width, a0.ext.height)
     gambar = PILImage.open(path).convert("RGBA")
     kotak = gambar.getchannel("A").getbbox()
     if kotak:
         gambar = gambar.crop(kotak)
-    skala = min(TTD_MAKS[0] / gambar.width, TTD_MAKS[1] / gambar.height)
+    skala = min(maks[0] / gambar.width, maks[1] / gambar.height)
     cx, cy = int(gambar.width * skala), int(gambar.height * skala)
     buf = BytesIO()
     gambar.save(buf, format="PNG")
     img = XlImage(BytesIO(buf.getvalue()))
-    geser = 120_000
     anchor = OneCellAnchor(_from=AnchorMarker(col=asal.col, colOff=asal.colOff, row=asal.row, rowOff=asal.rowOff + geser),
                            ext=XDRPositiveSize2D(cx, cy))
     # Pakai bingkai gambar lama agar posisi absolut (xfrm) ikut terisi untuk preview macOS/Google Sheets
-    pic = lama[0].anchor.pic
+    pic = a0.pic
     if pic is not None and pic.spPr is not None and pic.spPr.xfrm is not None:
         pic.spPr.xfrm.ext.cx, pic.spPr.xfrm.ext.cy = cx, cy
         pic.spPr.xfrm.off.y += geser
         anchor.pic = pic
     ws.add_image(img, anchor)
+
+
+def pasang_ttd(ws, path):
+    """Ganti tanda tangan pembuat (gambar kiri-bawah) dengan milik SDO; kosongkan jika tidak ada."""
+    _ganti_gambar(ws, lambda a: isinstance(a, TwoCellAnchor) and a._from.col <= 8 and a._from.row >= 20,
+                  path, TTD_MAKS, 120_000)
+
+
+def pasang_penyetuju(ws, penyetuju):
+    """Ganti tanda tangan kolom "Disetujui" (gambar tengah-bawah). Tanpa data → biarkan seperti template."""
+    if not penyetuju or penyetuju.get("template"):
+        return
+    _ganti_gambar(ws, lambda a: isinstance(a, OneCellAnchor) and 10 <= a._from.col <= 18 and a._from.row >= 20,
+                  penyetuju.get("ttd"))
 
 
 def tulis_laporan(cfg, awal, akhir, baris, ringkas, mandays, out_path: Path):
@@ -323,6 +339,10 @@ def tulis_laporan(cfg, awal, akhir, baris, ringkas, mandays, out_path: Path):
     ws["Y5"] = bulan_label
     ws[SEL_DIBUAT] = f"Dibuat,\n\n\n{cfg.get('nama_sdo') or ''}"
     pasang_ttd(ws, cfg.get("ttd"))
+    penyetuju = cfg.get("penyetuju")
+    if penyetuju and penyetuju.get("nama"):
+        ws[SEL_DISETUJUI] = f"Disetujui,\n\n\n{penyetuju['nama']}"
+    pasang_penyetuju(ws, penyetuju)
     if len(baris) > MAKS_BARIS:
         raise ValueError(f"Jumlah hari kerja {len(baris)} > {MAKS_BARIS} baris template.")
     for i, b in enumerate(baris):
@@ -348,6 +368,7 @@ def tulis_laporan(cfg, awal, akhir, baris, ringkas, mandays, out_path: Path):
     ws["I8"] = kode_imp
     ws["Y8"] = bulan_label
     pasang_ttd(ws, cfg.get("ttd"))
+    pasang_penyetuju(ws, penyetuju)
     for n, r in enumerate(BLOK_MANDAYS):
         m = mandays[n] if n < len(mandays) else None
         ws[f"G{r}"] = m["kode"] if m else None
